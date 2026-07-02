@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>RTT Explorer · Live</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+:root {
+  --bg-dark:       #070B19;
+  --bg-panel:      #0D142B;
+  --bg-hover:      #152042;
+  --bg-sidebar:    #080d1c;
+  --primary:       #00F0FF;
+  --primary-dark:  #0088AA;
+  --text-main:     #E0E7FF;
+  --text-muted:    #8AA4D6;
+  --success:       #00FF88;
+  --danger:        #FF3366;
+  --warning:       #FFCC00;
+  --border:        #1E2D5B;
+  --border-glow:   rgba(0,240,255,.25);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;font-family:'Inter',system-ui,sans-serif;background:var(--bg-dark);color:var(--text-main);overflow:hidden;font-size:13px}
+
+/* ── LAYOUT ── */
+#layout{display:flex;height:100vh}
+
+/* ── SIDEBAR ── */
+#sb{width:250px;min-width:160px;background:var(--bg-sidebar);border-right:1px solid var(--border);
+    display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+
+#sb-logo{padding:18px 16px;border-bottom:1px solid var(--border);
+         display:flex;align-items:center;gap:12px;flex-shrink:0}
+.logo-icon{font-size:1.9rem;color:var(--primary);
+           filter:drop-shadow(0 0 10px rgba(0,240,255,.5));line-height:1}
+.logo-text{display:flex;flex-direction:column;gap:3px}
+.logo-title{font-family:'JetBrains Mono',monospace;font-size:1.05rem;font-weight:700;color:#fff}
+.logo-sub{font-size:.68rem;color:var(--text-muted);letter-spacing:.03em}
+
+#sb-body{flex:1;overflow-y:auto;padding:16px 12px;display:flex;flex-direction:column;gap:22px}
+#sb-body::-webkit-scrollbar{width:3px}
+#sb-body::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+
+.sb-section{display:flex;flex-direction:column;gap:8px}
+.sb-label{font-size:.7rem;font-weight:700;color:var(--text-muted);
+          text-transform:uppercase;letter-spacing:1.2px;
+          display:flex;align-items:center;gap:6px}
+.sb-label i{color:var(--primary);font-size:.75rem}
+
+/* live badge */
+#live{display:inline-flex;align-items:center;gap:7px;
+      font-size:.75rem;font-weight:700;color:var(--success);letter-spacing:.08em}
+#live::before{content:'';width:8px;height:8px;border-radius:50%;
+              background:var(--success);box-shadow:0 0 10px var(--success);
+              animation:blink 2s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* service items */
+#sbl{display:flex;flex-direction:column;gap:3px}
+.si{padding:9px 11px;border-radius:6px;cursor:pointer;
+    border:1px solid transparent;
+    display:flex;flex-direction:column;gap:4px;
+    transition:background .12s,border-color .12s;user-select:none}
+.si:hover{background:var(--bg-hover);border-color:var(--border)}
+.si.act{background:rgba(0,240,255,.07);border-color:var(--border-glow)}
+.sinr{display:flex;align-items:center;gap:8px}
+.sdot{width:9px;height:9px;border-radius:50%;flex-shrink:0;transition:box-shadow .2s}
+.si.act .sdot{box-shadow:0 0 8px currentColor}
+.snm{font-weight:600;font-size:.82rem;flex:1;
+     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-main)}
+.snm input{width:100%;background:var(--bg-dark);border:1px solid var(--primary);
+           color:var(--text-main);padding:1px 5px;border-radius:3px;
+           font:inherit;font-size:.82rem;outline:none;box-sizing:border-box}
+.smeta{font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--text-muted);
+       padding-left:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fin{color:var(--warning)}.fout{color:var(--danger)}
+#sbempty{font-size:.78rem;color:var(--text-muted);text-align:center;
+         padding:24px 8px;font-style:italic;line-height:1.6}
+
+/* ── RESIZE HANDLE ── */
+#rzr{width:4px;cursor:col-resize;background:transparent;flex-shrink:0;transition:background .12s}
+#rzr:hover,#rzr.drag{background:var(--primary)}
+
+/* ── MAIN ── */
+#main{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+
+/* topbar */
+#topbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+        padding:10px 20px;flex-shrink:0;
+        background:var(--bg-panel);
+        border-bottom:1px solid var(--border);
+        box-shadow:0 4px 20px rgba(0,240,255,.04)}
+.topbar-title{font-size:.95rem;font-weight:700;color:var(--primary);
+              text-transform:uppercase;letter-spacing:2px;white-space:nowrap;
+              text-shadow:0 0 12px rgba(0,240,255,.35)}
+.tbadge{background:rgba(0,240,255,.08);border:1px solid var(--border-glow);
+        color:var(--primary);padding:3px 10px;border-radius:4px;
+        font-family:'JetBrains Mono',monospace;font-size:.7rem;font-weight:700;
+        white-space:nowrap;letter-spacing:.04em}
+.tbadge.warn{background:rgba(255,204,0,.08);border-color:rgba(255,204,0,.3);color:var(--warning)}
+.topbar-hint{color:var(--text-muted);font-size:.72rem;flex:1;line-height:1.5}
+.dg{display:inline-block;width:8px;height:8px;border-radius:1px;vertical-align:-1px}
+
+/* content area */
+#content{flex:1;overflow-y:auto;padding:14px 20px 20px;display:flex;flex-direction:column;gap:11px}
+#content::-webkit-scrollbar{width:6px}
+#content::-webkit-scrollbar-track{background:var(--bg-dark)}
+#content::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+#content::-webkit-scrollbar-thumb:hover{background:var(--primary-dark)}
+
+/* controls */
+.ctl{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.cbtn{background:none;border:1px solid var(--border);color:var(--text-main);
+      padding:5px 13px;border-radius:5px;cursor:pointer;
+      font-size:.78rem;font-weight:600;font-family:'Inter',sans-serif;
+      transition:all .15s;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.cbtn:hover{background:var(--bg-hover);border-color:var(--primary);color:var(--primary)}
+.cbtn.primary{border-color:var(--border-glow);color:var(--primary);background:rgba(0,240,255,.05)}
+.cbtn.primary:hover{background:rgba(0,240,255,.12)}
+#timeslider{flex:1;min-width:160px;accent-color:var(--primary);cursor:pointer}
+#timelbl{font-family:'JetBrains Mono',monospace;font-size:.72rem;
+         color:var(--primary);font-weight:700;min-width:130px;white-space:nowrap}
+
+/* canvas panel */
+.cv-panel{background:var(--bg-panel);border:1px solid var(--border);border-radius:10px;
+          overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.5)}
+.cv-header{padding:8px 14px;border-bottom:1px solid var(--border);
+           display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.cv-header-title{font-size:.7rem;font-weight:700;color:var(--text-muted);
+                 text-transform:uppercase;letter-spacing:1px;
+                 display:flex;align-items:center;gap:6px}
+.cv-header-title i{color:var(--primary)}
+#scalelbl{font-family:'JetBrains Mono',monospace;font-size:.72rem;
+          color:var(--primary);font-weight:700;letter-spacing:.1em}
+canvas{display:block;width:100%;cursor:crosshair;touch-action:none;background:#060a17}
+
+/* info bar */
+#infobar{font-family:'JetBrains Mono',monospace;font-size:.69rem;color:var(--text-muted);
+         padding:7px 13px;background:var(--bg-panel);
+         border:1px solid var(--border);border-radius:5px;line-height:1.5}
+
+/* cluster cards */
+#clusters{display:flex;flex-direction:column;gap:6px}
+.cl{background:#060a17;border:1px solid var(--border);border-radius:7px;
+    padding:10px 14px;display:flex;align-items:center;gap:12px;
+    transition:border-color .15s,background .15s}
+.cl:hover{background:var(--bg-panel);border-color:var(--border-glow)}
+.cl-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.cl h3{font-size:.78rem;font-weight:600;font-family:'JetBrains Mono',monospace}
+.cl-range{color:var(--primary)}
+.cl-stat{color:var(--text-muted)}
+.cl-med{color:var(--success)}
+</style>
+</head>
+<body>
+<div id="layout">
+
+<!-- ═══ SIDEBAR ═══ -->
+<aside id="sb">
+  <div id="sb-logo">
+    <div class="logo-icon"><i class="fa-solid fa-wave-square"></i></div>
+    <div class="logo-text">
+      <div class="logo-title">RTT Explorer</div>
+      <div class="logo-sub">Live Packet Analysis</div>
+    </div>
+  </div>
+  <div id="sb-body">
+    <div class="sb-section">
+      <div class="sb-label"><i class="fa-solid fa-circle-dot"></i> Stato</div>
+      <div id="live">LIVE</div>
+    </div>
+    <div class="sb-section" style="flex:1">
+      <div class="sb-label"><i class="fa-solid fa-server"></i> Servizi</div>
+      <div id="sbl"><div id="sbempty">In attesa<br>di dati…</div></div>
+    </div>
+  </div>
+</aside>
+
+<div id="rzr"></div>
+
+<!-- ═══ MAIN ═══ -->
+<div id="main">
+
+  <!-- Topbar -->
+  <div id="topbar">
+    <span class="topbar-title"><i class="fa-solid fa-chart-column"></i>&ensp;Analisi RTT</span>
+    <span class="tbadge" id="connBadge">—&thinsp;conn</span>
+    <span class="tbadge" id="segmBadge">—&thinsp;segm</span>
+    <span class="tbadge warn" id="flagBadge">🚩 IN —&thinsp;/&thinsp;OUT —</span>
+    <span class="topbar-hint">
+      Doppio-click sulla barra → separatore &middot; trascina per spostarlo &middot; dbl-click sul separatore per rimuoverlo
+      &ensp;<span class="dg" style="background:var(--warning);box-shadow:0 0 4px var(--warning)"></span>&thinsp;flag-in
+      &ensp;<span class="dg" style="background:var(--danger);box-shadow:0 0 4px var(--danger)"></span>&thinsp;flag-out
+      &ensp;<span class="dg" style="background:#FFCC00;box-shadow:0 0 4px #FFCC00"></span>&thinsp;flag-out-bloccato
+    </span>
+  </div>
+
+  <!-- Content -->
+  <div id="content">
+
+    <!-- Controls row -->
+    <div class="ctl">
+      <button class="cbtn primary" id="scalebtn"><i class="fa-solid fa-chart-bar"></i> Scala: logaritmica</button>
+      <button class="cbtn" id="addbtn"><i class="fa-solid fa-plus"></i> Separatore</button>
+      <button class="cbtn" id="resetbtn"><i class="fa-solid fa-xmark"></i> Azzera</button>
+    </div>
+
+    <!-- Time slider -->
+    <div class="ctl">
+      <span style="color:var(--text-muted);font-size:.78rem"><i class="fa-regular fa-clock"></i>&ensp;Finestra:</span>
+      <input type="range" id="timeslider" min="0" max="100" value="100" step="1">
+      <span id="timelbl">—</span>
+      <button class="cbtn" id="livebtn"><i class="fa-solid fa-circle-play"></i> Live</button>
+    </div>
+
+    <!-- Histogram panel -->
+    <div class="cv-panel">
+      <div class="cv-header">
+        <span class="cv-header-title">
+          <i class="fa-solid fa-chart-column"></i>
+          Distribuzione RTT &mdash; &Delta; rispetto alla mediana handshake
+        </span>
+        <span id="scalelbl">LOG</span>
+      </div>
+      <canvas id="cv" height="300"></canvas>
+    </div>
+
+    <!-- Info bar -->
+    <div id="infobar">—</div>
+
+    <!-- Cluster cards -->
+    <div id="clusters"></div>
+
+  </div><!-- #content -->
+</div><!-- #main -->
+</div><!-- #layout -->
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════════
+//  STATO
+// ═══════════════════════════════════════════════════════════════════════════════
+let DATA={services:[]};
+
+// Palette neon su sfondo scuro – coerente con il tema cyber
+const COLORS=[
+  '#00F0FF', // cyan    (cluster 0)
+  '#FF9500', // amber   (cluster 1)
+  '#FF3366', // red     (cluster 2)
+  '#00FF88', // green   (cluster 3)
+  '#FFCC00', // yellow  (cluster 4)
+  '#9D4EDD', // purple  (cluster 5)
+  '#FF6B35', // orange  (cluster 6)
+  '#4CC9F0', // sky     (cluster 7)
+  '#F72585', // pink    (cluster 8)
+  '#B5FF4D', // lime    (cluster 9)
+];
+
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let W=800, H=300;
+const PAD={l:56,r:16,t:16,b:34}, B=200;
+
+let selPort=null;
+let scale='log';
+let sep=null, drag=false, raf=0, bins=null, D=null;
+let SPAN=0, TMAX=Infinity;
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  COLORI E NOMI PERSISTENTI PER PORTA
+// ═══════════════════════════════════════════════════════════════════════════════
+const portColorIdx=new Map();
+let colorCtr=0;
+let portNames={};
+try{ portNames=JSON.parse(localStorage.getItem('rtt_svcnames')||'{}'); }catch(e){}
+
+function getColorIdx(p){ if(!portColorIdx.has(p)){portColorIdx.set(p,colorCtr++%COLORS.length);} return portColorIdx.get(p); }
+function getColor(p){ return COLORS[getColorIdx(p)]; }
+function getName(p){ return portNames[p]||(p?`Porta ${p}`:'?'); }
+function saveName(p,n){ portNames[p]=n||`Porta ${p}`; try{localStorage.setItem('rtt_svcnames',JSON.stringify(portNames));}catch(e){} }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  HELPERS SERVIZIO CORRENTE
+// ═══════════════════════════════════════════════════════════════════════════════
+const haveData=()=>DATA.services.length>0;
+function curSvc(){
+  if(!haveData()) return null;
+  const i=DATA.services.findIndex(s=>s.port===selPort);
+  return DATA.services[i>=0?i:0]||null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  OUTLIER FENCES (IQR ±3σ-equivalente, max 10% di outlier)
+// ═══════════════════════════════════════════════════════════════════════════════
+const OUT_K=3, OUT_MAXFRAC=0.10;
+let CLIP_LO=-Infinity, CLIP_HI=Infinity;
+const inClip=v=>v>=CLIP_LO&&v<=CLIP_HI;
+const kept=(s,i)=>inClip(s.r[i])||(s.f&&s.f[i]);
+function pctl(a,p){ const x=(a.length-1)*p,lo=Math.floor(x),hi=Math.ceil(x); return a[lo]+(a[hi]-a[lo])*(x-lo); }
+function computeFences(){
+  CLIP_LO=-Infinity; CLIP_HI=Infinity;
+  const s=curSvc(); if(!s||s.r.length<20) return;
+  const v=[...s.r].sort((a,b)=>a-b), q1=pctl(v,0.25), q3=pctl(v,0.75), iqr=q3-q1;
+  if(iqr<=0) return;
+  const lo=q1-OUT_K*iqr, hi=q3+OUT_K*iqr;
+  let out=0; for(const x of v) if(x<lo||x>hi) out++;
+  if(out>0&&out/v.length<=OUT_MAXFRAC){ CLIP_LO=lo; CLIP_HI=hi; }
+}
+const inTime=(s,i)=>TMAX===Infinity||((s.t&&s.t[i]||0)<=TMAX);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  SCALA E PROIEZIONI
+// ═══════════════════════════════════════════════════════════════════════════════
+const toAxis  =ms=>scale==='log'?Math.log10(Math.max(ms,1e-3)):ms;
+const fromAxis=a =>scale==='log'?Math.pow(10,a):a;
+function dom(){
+  const s=curSvc(), r=s.r, f=s.f||[]; let mx=0, mn=Infinity, mxFlag=0;
+  for(let i=0;i<r.length;i++){
+    const v=r[i],fl=f[i]||0; if(!inClip(v)&&!fl)continue;
+    if(v>mx)mx=v; if(v>0&&v<mn)mn=v; if(fl&&v>mxFlag)mxFlag=v;
+  }
+  if(!isFinite(mn))mn=1e-3;
+  if(scale==='log'){
+    const lo=Math.log10(Math.max(mn,1e-3));
+    let hi=Math.log10(Math.max(mx,mn*1.001));
+    if(hi-lo<1e-6)hi=lo+1; return{lo,hi};
+  }
+  let hi=Math.max(Math.min(200,mx),mxFlag); if(hi<1e-3)hi=1e-3; return{lo:0,hi};
+}
+const x2px   =ms=>PAD.l+(toAxis(ms)-D.lo)/(D.hi-D.lo)*(W-PAD.l-PAD.r);
+const px2ms  =px=>fromAxis(D.lo+(px-PAD.l)/(W-PAD.l-PAD.r)*(D.hi-D.lo));
+const cssX   =e=>{const r=cv.getBoundingClientRect();return(e.clientX-r.left)*(W/r.width);};
+const binCenterMs=i=>fromAxis(D.lo+(i+0.5)/B*(D.hi-D.lo));
+function clusterOf(ms){ return (sep===null||ms<sep)?0:1; }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  CANVAS RESIZE (responsivo)
+// ═══════════════════════════════════════════════════════════════════════════════
+function resizeCanvas(){
+  const rc=cv.getBoundingClientRect();
+  const nw=Math.max(200,Math.round(rc.width));
+  if(cv.width!==nw||cv.height!==H){cv.width=W=nw;cv.height=H;}
+  else W=nw;
+}
+new ResizeObserver(()=>{resizeCanvas();if(bins)schedule();}).observe(cv);
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  BINS
+// ═══════════════════════════════════════════════════════════════════════════════
+function recomputeBins(){
+  const s=curSvc(); if(!s){bins=null;return;}
+  D=dom(); const r=s.r, span=D.hi-D.lo, c=new Array(B).fill(0);
+  for(let i=0;i<r.length;i++){
+    if(!inTime(s,i)||!kept(s,i))continue;
+    let bi=Math.floor((toAxis(r[i])-D.lo)/span*B);
+    if(bi<0)bi=0; if(bi>=B)bi=B-1; c[bi]++;
+  }
+  bins=c;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  TICK MARKS
+// ═══════════════════════════════════════════════════════════════════════════════
+function linTicks(){
+  const hi=D.hi, raw=hi/8, mag=Math.pow(10,Math.floor(Math.log10(raw||1)));
+  const n=raw/mag, step=(n<1.5?1:n<3?2:n<7?5:10)*mag, out=[];
+  for(let v=0;v<=hi+1e-9;v+=step) out.push([v,step<1?v.toFixed(step<0.1?2:1):v.toFixed(0)]);
+  return out;
+}
+function logTicks(){
+  const out=[];
+  for(let p=Math.floor(D.lo);p<=Math.ceil(D.hi);p++){
+    const ms=Math.pow(10,p); out.push([ms,ms>=1?ms.toFixed(0):ms.toString()]);
+  }
+  return out;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  DRAW CANVAS
+// ═══════════════════════════════════════════════════════════════════════════════
+function drawCanvas(){
+  resizeCanvas();
+  ctx.clearRect(0,0,W,H);
+  if(!bins||!D){
+    ctx.fillStyle='#8AA4D6';
+    ctx.font='14px Inter,system-ui';
+    ctx.textAlign='center';
+    ctx.fillText('In attesa di dati…',W/2,H/2);
+    return;
+  }
+  const ph=H-PAD.t-PAD.b; let mx=1; for(const c of bins)if(c>mx)mx=c;
+  const bw=(W-PAD.l-PAD.r)/B;
+
+  // barre istogramma con lieve glow
+  for(let i=0;i<B;i++){
+    if(!bins[i])continue;
+    const ci=clusterOf(binCenterMs(i)), col=COLORS[ci%COLORS.length];
+    const x=PAD.l+i*bw, bh=bins[i]/mx*ph;
+    ctx.fillStyle=col;
+    ctx.fillRect(x,PAD.t+ph-bh,Math.max(1,bw-0.5),bh);
+  }
+
+  // griglia verticale e tick asse X
+  ctx.font='10px "JetBrains Mono",monospace';
+  ctx.textAlign='center';
+  for(const [ms,label] of(scale==='log'?logTicks():linTicks())){
+    const px=x2px(ms); if(px<PAD.l-1||px>W-PAD.r+1)continue;
+    ctx.strokeStyle='rgba(30,45,91,.6)'; ctx.lineWidth=1;
+    ctx.setLineDash([]);
+    ctx.beginPath();ctx.moveTo(px,PAD.t);ctx.lineTo(px,PAD.t+ph);ctx.stroke();
+    ctx.fillStyle='#8AA4D6';
+    ctx.fillText(label+'ms',px,H-8);
+  }
+
+  // puntini flag: verde (flag-in) in alto, rosso (flag-out) e giallo (flag-out-bloccato) in basso
+  {
+    const s=curSvc(), r=s.r, f=s.f||[];
+    for(let i=0;i<r.length;i++){
+      const fl=f[i]||0; if(!fl||!inTime(s,i))continue;
+      const px=x2px(r[i]); if(px<PAD.l||px>W-PAD.r)continue;
+      if(fl&1){ ctx.fillStyle='#00FF88'; ctx.fillRect(px-2,PAD.t+6,4,4); }
+      if(fl&2){ ctx.fillStyle='#FF3366'; ctx.fillRect(px-2,PAD.t+ph-9,4,4); }
+      if(fl&4){ ctx.fillStyle='#FFCC00'; ctx.fillRect(px-2,PAD.t+ph-18,4,4); }
+    }
+  }
+
+  // separatore (rosso tratteggiato, stile cyber)
+  ctx.font='10px "JetBrains Mono",monospace';
+  ctx.textAlign='center';
+  if(sep!==null){
+    const px=x2px(sep);
+    ctx.setLineDash([4,3]);
+    ctx.strokeStyle='#FF3366'; ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(px,PAD.t);ctx.lineTo(px,PAD.t+ph);ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle='#FF3366';
+    ctx.fillText((sep<10?sep.toFixed(2):sep.toFixed(0))+'ms',px,PAD.t+13);
+  }
+  ctx.lineWidth=1;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  CLUSTER E TABELLE
+// ═══════════════════════════════════════════════════════════════════════════════
+function computeClusters(){
+  const s=curSvc(), K=sep===null?1:2;
+  const cl=Array.from({length:K},()=>({n:0,vals:[]}));
+  for(let j=0;j<s.r.length;j++){
+    if(!inTime(s,j)||!kept(s,j))continue;
+    const ms=s.r[j], k=(sep===null||ms<sep)?0:1;
+    cl[k].n++; cl[k].vals.push(ms);
+  }
+  return cl;
+}
+function med(a){if(!a.length)return NaN;const b=[...a].sort((x,y)=>x-y);return b[b.length>>1];}
+function fmtElapsed(sec){
+  if(!isFinite(sec))sec=SPAN; sec=Math.max(0,Math.round(sec));
+  const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),x=sec%60;
+  return h>0?`+${h}h ${String(m).padStart(2,'0')}m`:(m>0?`+${m}m ${String(x).padStart(2,'0')}s`:`+${x}s`);
+}
+
+function updateTopBadges(){
+  const s=curSvc(); if(!s)return;
+  const cl=computeClusters();
+  const shown=cl.reduce((a,c)=>a+c.n,0);
+  document.getElementById('connBadge').textContent=`${shown}/${s.n} conn`;
+  document.getElementById('segmBadge').textContent=`${cl.length} segmento${cl.length!==1?'i':''}`;
+  document.getElementById('flagBadge').textContent=`\uD83D\uDEA9 IN ${s.fin||0}\u2009/\u2009OUT ${s.fout||0}`;
+}
+
+function renderTables(){
+  const infoEl=document.getElementById('infobar'), div=document.getElementById('clusters');
+  const s=curSvc(); if(!s){infoEl.textContent='—';div.innerHTML='';return;}
+  const cl=computeClusters(), K=cl.length;
+  const shown=cl.reduce((a,c)=>a+c.n,0);
+  const fin=s.fin||0, fout=s.fout||0;
+  let fi=0, fo=0, fo_b=0, nOut=0; const f=s.f||[];
+  for(let i=0;i<s.r.length;i++){
+    const fl=f[i]||0;
+    if(!inClip(s.r[i])&&!fl){nOut++;continue;}
+    if(!inTime(s,i))continue;
+    if(fl&1)fi++; if(fl&2)fo++; if(fl&4)fo_b++;
+  }
+  const win=TMAX===Infinity?`tutto (${fmtElapsed(SPAN)})`:`fino a ${fmtElapsed(TMAX)}`;
+  infoEl.textContent=
+    `${shown}/${s.n} conn \u00b7 ${K} segm \u00b7 scala ${scale==='log'?'log':'lin'} \u00b7 `+
+    `\u23f1 ${win} \u00b7 \uD83D\uDEA9 IN ${fin}/${fout} (con RTT: ${fi}/${fo}, bloccati: ${fo_b})`+
+    (nOut?` \u00b7 \u26a0 ${nOut} outlier`:'');
+  updateTopBadges();
+
+  let html='',lo=0;
+  for(let i=0;i<K;i++){
+    const hi=(i===0&&sep!==null)?sep:Infinity, c=cl[i], col=COLORS[i%COLORS.length];
+    const m=med(c.vals), pct=(100*c.n/(s.n||1)).toFixed(1);
+    const mStr=isNaN(m)?'—':m.toFixed(2)+'ms';
+    html+=`<div class="cl">`+
+      `<div class="cl-dot" style="background:${col};box-shadow:0 0 7px ${col}"></div>`+
+      `<h3>`+
+      `<span class="cl-range">${lo.toFixed(2)}\u2009\u2013\u2009${hi===Infinity?'\u221e':hi.toFixed(2)}\u202fms</span>`+
+      `<span class="cl-stat"> \u00b7 n=${c.n} (${pct}%)</span>`+
+      ` <span class="cl-med">\u00b7 med\u202f${mStr}</span>`+
+      `</h3></div>`;
+    lo=hi;
+  }
+  div.innerHTML=html;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  REFRESH
+// ═══════════════════════════════════════════════════════════════════════════════
+function refresh(canvasOnly){
+  drawCanvas();
+  if(!canvasOnly) renderTables();
+}
+function schedule(){ if(!raf) raf=requestAnimationFrame(()=>{raf=0;refresh(true);}); }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  SIDEBAR
+// ═══════════════════════════════════════════════════════════════════════════════
+let editPort=null, lastPortKey='';
+
+function metaHtml(s){
+  let h=`<span style="color:var(--primary)">:${s.port}</span> &middot; n=${s.n}`;
+  if(s.fin||s.fout)
+    h+=` &middot; <span class="fin">\u25b2${s.fin||0}</span><span class="fout"> \u25bc${s.fout||0}</span>`;
+  return h;
+}
+
+function makeSvcItem(s){
+  const col=getColor(s.port);
+  const el=document.createElement('div');
+  el.className='si'+(s.port===selPort?' act':'');
+  el.dataset.port=s.port;
+  el.innerHTML=
+    `<div class="sinr">`+
+      `<span class="sdot" style="background:${col};color:${col}"></span>`+
+      `<span class="snm" title="doppio-click per rinominare">${getName(s.port)}</span>`+
+    `</div>`+
+    `<div class="smeta">${metaHtml(s)}</div>`;
+  el.addEventListener('click',e=>{ if(e.target.tagName==='INPUT')return; selectPort(s.port); });
+  el.querySelector('.snm').addEventListener('dblclick',e=>{ e.stopPropagation(); startRename(el,s.port); });
+  return el;
+}
+
+function syncSidebar(){
+  const list=document.getElementById('sbl');
+  if(!haveData()){
+    list.innerHTML='<div id="sbempty">In attesa<br>di dati\u2026</div>';
+    lastPortKey=''; return;
+  }
+  DATA.services.forEach(s=>getColorIdx(s.port));
+  const portKey=DATA.services.map(s=>s.port).join(',');
+  if(portKey!==lastPortKey){
+    if(editPort===null){
+      lastPortKey=portKey;
+      list.innerHTML='';
+      DATA.services.forEach(s=>list.appendChild(makeSvcItem(s)));
+    }
+  } else {
+    list.querySelectorAll('.si').forEach((el,i)=>{
+      const s=DATA.services[i]; if(!s)return;
+      el.classList.toggle('act',s.port===selPort);
+      const meta=el.querySelector('.smeta'); if(meta)meta.innerHTML=metaHtml(s);
+      if(editPort!==s.port){
+        const nm=el.querySelector('.snm');
+        if(nm&&nm.tagName!=='INPUT') nm.textContent=getName(s.port);
+      }
+    });
+  }
+}
+
+function selectPort(p){
+  selPort=p; sep=null;
+  document.querySelectorAll('.si').forEach(el=>el.classList.toggle('act',+el.dataset.port===p));
+  computeFences(); recomputeBins(); refresh(false);
+}
+
+function startRename(el,p){
+  if(editPort!==null)return;
+  editPort=p;
+  const nm=el.querySelector('.snm');
+  const cur=getName(p);
+  nm.innerHTML=`<input type="text" value="${cur.replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" maxlength="32" placeholder="nome servizio">`;
+  const inp=nm.querySelector('input');
+  inp.focus(); inp.select();
+  function commit(){
+    const v=inp.value.trim()||`Porta ${p}`;
+    saveName(p,v); editPort=null; nm.textContent=v;
+  }
+  inp.addEventListener('blur',commit);
+  inp.addEventListener('keydown',e=>{
+    if(e.key==='Enter'){e.preventDefault();commit();}
+    else if(e.key==='Escape'){editPort=null;nm.textContent=cur;e.stopPropagation();}
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  TIME SLIDER
+// ═══════════════════════════════════════════════════════════════════════════════
+function updateTimeLbl(){
+  document.getElementById('timelbl').textContent=
+    TMAX===Infinity?`\u25cf live \u00b7 ${fmtElapsed(SPAN)}`:`${fmtElapsed(TMAX)} / ${fmtElapsed(SPAN)}`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  POLL /data
+// ═══════════════════════════════════════════════════════════════════════════════
+async function poll(){
+  try{
+    const res=await fetch('/data',{cache:'no-store'});
+    const nd=await res.json();
+    DATA=nd; SPAN=nd.span||0;
+    if(selPort===null&&DATA.services.length) selPort=DATA.services[0].port;
+    if(DATA.services.length&&!DATA.services.find(s=>s.port===selPort)) selPort=DATA.services[0].port;
+    const tEl=document.getElementById('timeslider');
+    tEl.max=SPAN>0?SPAN:100;
+    if(TMAX===Infinity) tEl.value=tEl.max;
+    updateTimeLbl();
+    syncSidebar();
+    computeFences(); recomputeBins(); refresh(false);
+  }catch(e){}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  POST /threshold  (ogni secondo, solo se un separatore è piazzato)
+// ═══════════════════════════════════════════════════════════════════════════════
+async function postThreshold(){
+  if(sep===null) return; // nessun separatore piazzato: niente da trasmettere
+  const us=Math.round(sep*1000); // ms (delta vs mediana) -> microsecondi
+  try{
+    await fetch('/threshold',{
+      method:'POST',
+      headers:{'Content-Type':'text/plain'},
+      body:String(us)
+    });
+  }catch(e){}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  CANVAS EVENTS – SEPARATORI
+// ═══════════════════════════════════════════════════════════════════════════════
+cv.addEventListener('mousedown',e=>{
+  if(sep===null){ drag=false; return; }
+  const px=cssX(e);
+  drag = Math.abs(x2px(sep)-px)<8;
+});
+window.addEventListener('mousemove',e=>{
+  if(!drag||!haveData())return;
+  sep=px2ms(Math.max(PAD.l,Math.min(W-PAD.r,cssX(e)))); schedule();
+});
+window.addEventListener('mouseup',()=>{ if(drag){drag=false;refresh(false);} });
+cv.addEventListener('dblclick',e=>{
+  if(!haveData())return;
+  const px=cssX(e);
+  if(sep!==null&&Math.abs(x2px(sep)-px)<8){
+    sep=null; // dbl-click sul separatore esistente -> rimuovilo
+  } else {
+    sep=px2ms(Math.max(PAD.l,Math.min(W-PAD.r,px))); // altrimenti piazza/sposta l'unico separatore
+  }
+  refresh(false);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  BUTTONS
+// ═══════════════════════════════════════════════════════════════════════════════
+document.getElementById('scalebtn').onclick=()=>{
+  scale=scale==='log'?'lin':'log';
+  const lbl=scale==='log'?'logaritmica':'lineare';
+  document.getElementById('scalebtn').innerHTML=
+    `<i class="fa-solid fa-chart-bar"></i> Scala: ${lbl}`;
+  document.getElementById('scalelbl').textContent=scale.toUpperCase();
+  recomputeBins(); refresh(false);
+};
+document.getElementById('addbtn').onclick=()=>{
+  if(haveData()&&D){sep=px2ms((PAD.l+W-PAD.r)/2);refresh(false);}
+};
+document.getElementById('resetbtn').onclick=()=>{ sep=null;refresh(false); };
+const tEl=document.getElementById('timeslider');
+tEl.addEventListener('input',()=>{
+  TMAX=(+tEl.value>=+tEl.max-0.5)?Infinity:+tEl.value;
+  updateTimeLbl(); recomputeBins(); refresh(false);
+});
+document.getElementById('livebtn').onclick=()=>{
+  TMAX=Infinity; tEl.value=tEl.max; updateTimeLbl(); recomputeBins(); refresh(false);
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  SIDEBAR RESIZE DRAG
+// ═══════════════════════════════════════════════════════════════════════════════
+{
+  const rzr=document.getElementById('rzr'), sbEl=document.getElementById('sb');
+  let rDrag=false,rX=0,rW=0;
+  rzr.addEventListener('mousedown',e=>{
+    rDrag=true;rX=e.clientX;rW=sbEl.offsetWidth;
+    rzr.classList.add('drag'); e.preventDefault();
+  });
+  window.addEventListener('mousemove',e=>{
+    if(!rDrag)return;
+    sbEl.style.width=Math.max(160,Math.min(450,rW+(e.clientX-rX)))+'px';
+  });
+  window.addEventListener('mouseup',()=>{
+    if(rDrag){rDrag=false;rzr.classList.remove('drag');resizeCanvas();if(bins)refresh(true);}
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════════════════════════════════
+updateTimeLbl();
+drawCanvas();
+poll(); setInterval(poll,1000);
+setInterval(postThreshold,1000);
+</script>
+</body>
+</html>

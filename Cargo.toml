@@ -4,5 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-pcap = "2.4.0"
+nfq-updated = "0.2.6"
 pnet = "0.35.0"
+tiny_http = "0.12.0"
