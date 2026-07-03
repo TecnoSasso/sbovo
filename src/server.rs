@@ -1,10 +1,19 @@
 //! Serve tre cose, tramite tiny_http (https://github.com/tiny-http/tiny-http — sincrona,
 //! basata su thread, nessun runtime async: adatta a un traffico di poche persone alla volta):
-//!   GET  /          -> la pagina HTML
-//!   GET  /data       -> snapshot JSON {span,services:[{port,n,fin,fout,r,f,t}]}
-//!   POST /threshold  -> body = intero (microsecondi) con la posizione del separatore;
-//!                       aggiorna shared.threshold. Il client lo invia una volta al secondo.
-//! fin/fout = # sessioni per porta che trasportavano un flag entrante / uscente.
+//!   GET    /          -> la pagina HTML
+//!   GET    /data       -> snapshot JSON {span,services:[{port,n,fin,fout,foutb,r,f,t}]}
+//!                       I servizi elencati sono quelli MONITORATI (con regola nft attiva).
+//!   POST   /threshold?port=N -> body = intero (microsecondi) con la posizione del separatore
+//!                       per il servizio sulla porta N; aggiorna shared.threshold[N].
+//!                       Il client lo invia una volta al secondo per il servizio selezionato.
+//!   POST   /service?port=N   -> inizia a monitorare la porta N: installa la regola nft
+//!                       (crate::add_service_nft) e la aggiunge a shared.monitored.
+//!   DELETE /service?port=N   -> smette di monitorare la porta N (rimuove regola nft + set).
+//! fin/fout/foutb = # sessioni per porta con un flag entrante / uscente / uscente bloccato.
+//! r = delta (min_turn - mediana_handshake) gia' congelato lato main.rs al momento della
+//!     decisione: qui non va piu' ri-normalizzato con una mediana "attuale", altrimenti un
+//!     punto potrebbe finire disegnato dal lato sbagliato del separatore rispetto a quando
+//!     e' stata presa la decisione di blocco.
 //!
 //! Dipendenza da aggiungere in Cargo.toml (nessun tokio richiesto):
 //!   tiny_http = "0.12"
@@ -15,7 +24,7 @@
 //!      polling di /data e /threshold) non si bloccano a vicenda, senza bisogno di async.
 //!
 //! NB2: questo modulo presuppone che lo struct `Shared` abbia un campo
-//!     `pub threshold: i64` (microsecondi, 0 = nessun separatore piazzato).
+//!     `pub threshold: HashMap<u16, i64>` (porta -> microsecondi; porta assente = mai bloccare).
 //!     Va aggiunto dove `Shared` è definito: questo file non lo dichiara.
 
 use std::fmt::Write as _;
@@ -26,20 +35,27 @@ use tiny_http::{Header, Method, Response, Server};
 
 use crate::Shared;
 
-const MIN_CONNS: usize = 10; // ometti servizi con poche connessioni (porte effimere/rumore)
+const MIN_CONNS: usize = 0; // ometti servizi con poche connessioni (porte effimere/rumore)
 const WORKERS: usize = 4;    // thread che ascoltano in parallelo su server.recv()
 
-/// Snapshot dallo stato condiviso -> JSON. Blocca brevemente per clonare i dati, poi calcola
-/// la mediana di rtt_vp (Delta = turn_grezzo - mediana) fuori dal lock.
+/// Snapshot dallo stato condiviso -> JSON. Blocca brevemente per clonare i dati; il delta
+/// (rtt_vp - mediana) e' gia' stato calcolato una volta per tutte lato main.rs, non va
+/// ricalcolato qui.
 pub fn snapshot_json(shared: &Mutex<Shared>) -> String {
-    let (mut by, median, fin_map, fout_map, t_start, t_end):
-        (Vec<(u16, Vec<(i64, u8, i64)>)>, i64, _, _, i64, i64) = {
+    // I servizi mostrati sono quelli MONITORATI (con regola nft attiva): compaiono anche
+    // se non hanno ancora dati. Ogni porta pesca le sue statistiche da service_rtt (vuote
+    // se non e' ancora arrivato traffico utile).
+    let (mut by, fin_map, fout_map, foutb_map, threshold_map, t_start, t_end):
+        (Vec<(u16, Vec<(i64, u8, i64)>)>, _, _, _, _, i64, i64) = {
         let g = shared.lock().unwrap();
         (
-            g.service_rtt.iter().map(|(&k, v)| (k, v.clone())).collect(),
-            g.median_hs,
+            g.monitored.iter()
+                .map(|&p| (p, g.service_rtt.get(&p).cloned().unwrap_or_default()))
+                .collect(),
             g.flag_in.clone(),
             g.flag_out.clone(),
+            g.flag_out_blocked.clone(),
+            g.threshold.clone(),
             g.t_start,
             g.t_end,
         )
@@ -55,13 +71,20 @@ pub fn snapshot_json(shared: &Mutex<Shared>) -> String {
         if turns.len() < MIN_CONNS { continue; }
         if !first { s.push(','); }
         first = false;
-        let fin  = fin_map.get(port).copied().unwrap_or(0);
-        let fout = fout_map.get(port).copied().unwrap_or(0);
-        let _ = write!(s, "{{\"port\":{},\"n\":{},\"fin\":{},\"fout\":{},\"r\":[",
-                       port, turns.len(), fin, fout);
-        for (i, &(rtt, _, _)) in turns.iter().enumerate() {
+        let fin   = fin_map.get(port).copied().unwrap_or(0);
+        let fout  = fout_map.get(port).copied().unwrap_or(0);
+        let foutb = foutb_map.get(port).copied().unwrap_or(0);
+        let _ = write!(s, "{{\"port\":{},\"n\":{},\"fin\":{},\"fout\":{},\"foutb\":{},\"th\":",
+                       port, turns.len(), fin, fout, foutb);
+        // th = soglia impostata per questo servizio, stesse unita' (ms, delta vs mediana) di "r"
+        match threshold_map.get(port) {
+            Some(&us) => { let _ = write!(s, "{:.3}", us as f64 / 1000.0); }
+            None => s.push_str("null"),
+        }
+        s.push_str(",\"r\":[");
+        for (i, &(delta, _, _)) in turns.iter().enumerate() {
             if i > 0 { s.push(','); }
-            let _ = write!(s, "{:.3}", (rtt - median) as f64 / 1000.0);
+            let _ = write!(s, "{:.3}", delta as f64 / 1000.0);
         }
         s.push_str("],\"f\":[");
         for (i, &(_, mask, _)) in turns.iter().enumerate() {
@@ -84,6 +107,23 @@ fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("header non valido")
 }
 
+/// Estrae il parametro `port` dalla query string di una URL (es. "/x?port=1234" -> Some(1234)).
+fn port_param(url: &str) -> Option<u16> {
+    url.split('?').nth(1).and_then(|query| {
+        query.split('&').find_map(|kv| {
+            let mut it = kv.splitn(2, '=');
+            if it.next()? == "port" { it.next()?.parse().ok() } else { None }
+        })
+    })
+}
+
+fn text(request: tiny_http::Request, code: u16, body: &str) {
+    let resp = Response::from_string(body)
+        .with_status_code(code)
+        .with_header(header("Content-Type", "text/plain"));
+    let _ = request.respond(resp);
+}
+
 /// Gestisce una singola richiesta già ricevuta da `server.recv()`.
 fn handle(shared: &Mutex<Shared>, mut request: tiny_http::Request) {
     let method = request.method().clone();
@@ -95,24 +135,53 @@ fn handle(shared: &Mutex<Shared>, mut request: tiny_http::Request) {
         let resp = Response::from_string(body).with_header(header("Content-Type", "application/json"));
         let _ = request.respond(resp);
     } else if method == Method::Post && path == "/threshold" {
+        // porta del servizio: passata come query string, es. "/threshold?port=1234"
+        let port = port_param(request.url());
+
         let mut body = String::new();
         let _ = request.as_reader().read_to_string(&mut body);
-        match body.trim().parse::<i64>() {
-            Ok(us) => {
-                shared.lock().unwrap().threshold = us;
-                let resp = Response::from_string("ok").with_header(header("Content-Type", "text/plain"));
-                let _ = request.respond(resp);
+
+        match (port, body.trim().parse::<i64>()) {
+            (Some(port), Ok(us)) => {
+                shared.lock().unwrap().threshold.insert(port, us);
+                text(request, 200, "ok");
             }
-            Err(_) => {
-                let resp = Response::from_string("bad threshold")
-                    .with_status_code(400u16)
-                    .with_header(header("Content-Type", "text/plain"));
-                let _ = request.respond(resp);
+            _ => text(request, 400, "bad threshold (serve ?port=N e body=microsecondi)"),
+        }
+    } else if path == "/service" && (method == Method::Post || method == Method::Delete) {
+        // POST /service?port=N   -> installa la regola nft e inizia a monitorare la porta N
+        // DELETE /service?port=N -> rimuove la regola nft e smette di monitorare la porta N
+        let Some(port) = port_param(request.url()) else {
+            return text(request, 400, "serve ?port=N");
+        };
+
+        if method == Method::Post {
+            // gia' monitorata: idempotente, non ri-aggiungo l'elemento nft
+            if shared.lock().unwrap().monitored.contains(&port) {
+                return text(request, 200, "ok (gia' attivo)");
+            }
+            match crate::add_service_nft(port) {
+                Ok(()) => {
+                    shared.lock().unwrap().monitored.insert(port);
+                    text(request, 200, "ok");
+                }
+                Err(e) => text(request, 500, &format!("nft: {e}")),
+            }
+        } else {
+            if !shared.lock().unwrap().monitored.contains(&port) {
+                return text(request, 200, "ok (gia' inattivo)");
+            }
+            match crate::remove_service_nft(port) {
+                Ok(()) => {
+                    shared.lock().unwrap().monitored.remove(&port);
+                    text(request, 200, "ok");
+                }
+                Err(e) => text(request, 500, &format!("nft: {e}")),
             }
         }
     } else {
         // GET / e qualunque altro path/metodo non riconosciuto -> pagina HTML
-        let page = std::fs::read_to_string("/home/sasso/Documents/vscode/CyberChallenge/AD/sbovo/src/index.html").unwrap();
+        let page = std::fs::read_to_string("./index.html").unwrap();
         let resp = Response::from_string(page).with_header(header("Content-Type", "text/html; charset=utf-8"));
         let _ = request.respond(resp);
     }

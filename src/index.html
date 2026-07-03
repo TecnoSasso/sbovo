@@ -79,6 +79,23 @@ html,body{height:100%;font-family:'Inter',system-ui,sans-serif;background:var(--
 #sbempty{font-size:.78rem;color:var(--text-muted);text-align:center;
          padding:24px 8px;font-style:italic;line-height:1.6}
 
+/* add-service form */
+#addsvc{display:flex;gap:6px;margin-bottom:8px}
+#addport{flex:1;min-width:0;background:var(--bg-dark);border:1px solid var(--border);
+         color:var(--text-main);padding:5px 8px;border-radius:5px;
+         font:inherit;font-size:.78rem;outline:none}
+#addport:focus{border-color:var(--primary)}
+#addport::-webkit-outer-spin-button,#addport::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+#addsvcbtn{background:rgba(0,240,255,.06);border:1px solid var(--border-glow);color:var(--primary);
+           padding:5px 10px;border-radius:5px;cursor:pointer;font-size:.8rem;transition:background .12s}
+#addsvcbtn:hover{background:rgba(0,240,255,.15)}
+/* remove-service button on each item */
+.si-x{background:none;border:none;color:var(--text-muted);cursor:pointer;
+      font-size:.72rem;padding:2px 4px;border-radius:3px;flex-shrink:0;
+      opacity:0;transition:opacity .12s,color .12s,background .12s}
+.si:hover .si-x{opacity:1}
+.si-x:hover{color:var(--danger);background:rgba(255,51,102,.12)}
+
 /* ── RESIZE HANDLE ── */
 #rzr{width:4px;cursor:col-resize;background:transparent;flex-shrink:0;transition:background .12s}
 #rzr:hover,#rzr.drag{background:var(--primary)}
@@ -173,7 +190,11 @@ canvas{display:block;width:100%;cursor:crosshair;touch-action:none;background:#0
     </div>
     <div class="sb-section" style="flex:1">
       <div class="sb-label"><i class="fa-solid fa-server"></i> Servizi</div>
-      <div id="sbl"><div id="sbempty">In attesa<br>di dati…</div></div>
+      <form id="addsvc" autocomplete="off">
+        <input id="addport" type="number" min="1" max="65535" placeholder="porta…" inputmode="numeric">
+        <button type="submit" id="addsvcbtn" title="Inizia a monitorare questa porta"><i class="fa-solid fa-plus"></i></button>
+      </form>
+      <div id="sbl"><div id="sbempty">Nessun servizio.<br>Aggiungi una porta ↑</div></div>
     </div>
   </div>
 </aside>
@@ -191,9 +212,10 @@ canvas{display:block;width:100%;cursor:crosshair;touch-action:none;background:#0
     <span class="tbadge warn" id="flagBadge">🚩 IN —&thinsp;/&thinsp;OUT —</span>
     <span class="topbar-hint">
       Doppio-click sulla barra → separatore &middot; trascina per spostarlo &middot; dbl-click sul separatore per rimuoverlo
-      &ensp;<span class="dg" style="background:var(--warning);box-shadow:0 0 4px var(--warning)"></span>&thinsp;flag-in
+      &middot; rotellina → zoom orizzontale &middot; trascina per pan &middot; tasto destro → reset zoom
+      &ensp;<span class="dg" style="background:var(--success);box-shadow:0 0 4px var(--success)"></span>&thinsp;flag-in
       &ensp;<span class="dg" style="background:var(--danger);box-shadow:0 0 4px var(--danger)"></span>&thinsp;flag-out
-      &ensp;<span class="dg" style="background:#FFCC00;box-shadow:0 0 4px #FFCC00"></span>&thinsp;flag-out-bloccato
+      &ensp;<span class="dg" style="background:#FFCC00;box-shadow:0 0 4px var(--warning)"></span>&thinsp;flag-out-bloccato
     </span>
   </div>
 
@@ -265,6 +287,11 @@ let selPort=null;
 let scale='log';
 let sep=null, drag=false, raf=0, bins=null, D=null;
 let SPAN=0, TMAX=Infinity;
+// Zoom orizzontale: finestra visibile in unita' d'asse (log10 o lineare a seconda di `scale`).
+// null = auto (intero dominio dati). Quando impostata, le barre vengono ri-binnate solo su
+// questa finestra -> piu' risoluzione per leggere il timestamp di una singola barra.
+let view=null;
+let pan=false, panX=0, panLo=0, panHi=0;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  COLORI E NOMI PERSISTENTI PER PORTA
@@ -287,6 +314,11 @@ function curSvc(){
   if(!haveData()) return null;
   const i=DATA.services.findIndex(s=>s.port===selPort);
   return DATA.services[i>=0?i:0]||null;
+}
+// soglia gia' impostata (lato server) per una porta, o null se non ce n'e' una
+function svcTh(port){
+  const s=DATA.services.find(x=>x.port===port);
+  return (s&&s.th!=null)?s.th:null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -349,11 +381,24 @@ new ResizeObserver(()=>{resizeCanvas();if(bins)schedule();}).observe(cv);
 // ═══════════════════════════════════════════════════════════════════════════════
 function recomputeBins(){
   const s=curSvc(); if(!s){bins=null;return;}
-  D=dom(); const r=s.r, span=D.hi-D.lo, c=new Array(B).fill(0);
+  const full=dom();
+  // Applica lo zoom: clampa la finestra dentro il dominio dati e, se coincide col dominio
+  // pieno (o e' degenere), disattiva lo zoom. Altrimenti D diventa la finestra visibile.
+  if(view){
+    let lo=Math.max(view.lo,full.lo), hi=Math.min(view.hi,full.hi);
+    const fullSpan=full.hi-full.lo;
+    if(!(hi-lo>fullSpan*1e-4) || hi-lo>=fullSpan-1e-9){ view=null; D=full; }
+    else { view={lo,hi}; D={lo,hi}; }
+  } else {
+    D=full;
+  }
+  const r=s.r, span=D.hi-D.lo, c=new Array(B).fill(0);
   for(let i=0;i<r.length;i++){
     if(!inTime(s,i)||!kept(s,i))continue;
     let bi=Math.floor((toAxis(r[i])-D.lo)/span*B);
-    if(bi<0)bi=0; if(bi>=B)bi=B-1; c[bi]++;
+    if(bi===B)bi=B-1;            // include il bordo superiore esatto
+    if(bi<0||bi>=B)continue;     // scarta cio' che cade fuori dalla finestra di zoom
+    c[bi]++;
   }
   bins=c;
 }
@@ -374,12 +419,29 @@ function logTicks(){
   }
   return out;
 }
+// Tick adattivi alla finestra visibile: sulla scala log molto zoomata (meno di ~1.2 decadi)
+// i tick per potenze di 10 sparirebbero, quindi ricadiamo su tick "nice" lineari calcolati
+// sul range in ms effettivamente mostrato, posizionati via x2px (che gestisce il log).
+function niceTicks(){
+  const loMs=fromAxis(D.lo), hiMs=fromAxis(D.hi);
+  if(scale==='log' && (D.hi-D.lo)>1.2) return logTicks();
+  const range=hiMs-loMs; if(!(range>0)) return [];
+  const raw=range/8, mag=Math.pow(10,Math.floor(Math.log10(raw||1)));
+  const n=raw/mag, step=(n<1.5?1:n<3?2:n<7?5:10)*mag, out=[];
+  const dec=step<0.01?3:step<0.1?2:step<1?1:0;
+  for(let v=Math.ceil(loMs/step-1e-9)*step; v<=hiMs+1e-9; v+=step){
+    out.push([v, v.toFixed(dec)]);
+  }
+  return out;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  DRAW CANVAS
 // ═══════════════════════════════════════════════════════════════════════════════
 function drawCanvas(){
   resizeCanvas();
+  const sl=document.getElementById('scalelbl');
+  if(sl) sl.textContent = scale.toUpperCase() + (view?' · ZOOM':'');
   ctx.clearRect(0,0,W,H);
   if(!bins||!D){
     ctx.fillStyle='#8AA4D6';
@@ -403,25 +465,13 @@ function drawCanvas(){
   // griglia verticale e tick asse X
   ctx.font='10px "JetBrains Mono",monospace';
   ctx.textAlign='center';
-  for(const [ms,label] of(scale==='log'?logTicks():linTicks())){
+  for(const [ms,label] of niceTicks()){
     const px=x2px(ms); if(px<PAD.l-1||px>W-PAD.r+1)continue;
     ctx.strokeStyle='rgba(30,45,91,.6)'; ctx.lineWidth=1;
     ctx.setLineDash([]);
     ctx.beginPath();ctx.moveTo(px,PAD.t);ctx.lineTo(px,PAD.t+ph);ctx.stroke();
     ctx.fillStyle='#8AA4D6';
     ctx.fillText(label+'ms',px,H-8);
-  }
-
-  // puntini flag: verde (flag-in) in alto, rosso (flag-out) e giallo (flag-out-bloccato) in basso
-  {
-    const s=curSvc(), r=s.r, f=s.f||[];
-    for(let i=0;i<r.length;i++){
-      const fl=f[i]||0; if(!fl||!inTime(s,i))continue;
-      const px=x2px(r[i]); if(px<PAD.l||px>W-PAD.r)continue;
-      if(fl&1){ ctx.fillStyle='#00FF88'; ctx.fillRect(px-2,PAD.t+6,4,4); }
-      if(fl&2){ ctx.fillStyle='#FF3366'; ctx.fillRect(px-2,PAD.t+ph-9,4,4); }
-      if(fl&4){ ctx.fillStyle='#FFCC00'; ctx.fillRect(px-2,PAD.t+ph-18,4,4); }
-    }
   }
 
   // separatore (rosso tratteggiato, stile cyber)
@@ -437,6 +487,32 @@ function drawCanvas(){
     ctx.fillText((sep<10?sep.toFixed(2):sep.toFixed(0))+'ms',px,PAD.t+13);
   }
   ctx.lineWidth=1;
+
+  // puntini flag come layer di primo piano (disegnati per ultimi, sopra barre/griglia/separatore)
+  drawFlags(ph);
+}
+
+// Quadratino flag con glow + contorno scuro: cosi' resta ben visibile SOPRA le barre
+// invece di confondersi col loro colore.
+function markFlag(px,py,col){
+  ctx.save();
+  ctx.shadowColor=col; ctx.shadowBlur=5;
+  ctx.fillStyle=col; ctx.fillRect(px-2.5,py,5,5);
+  ctx.shadowBlur=0;
+  ctx.strokeStyle='rgba(6,10,23,.9)'; ctx.lineWidth=1;
+  ctx.strokeRect(px-2.5,py,5,5);
+  ctx.restore();
+}
+// verde (flag-in) in alto, rosso (flag-out) e giallo (flag-out-bloccato) in basso
+function drawFlags(ph){
+  const s=curSvc(); if(!s)return; const r=s.r, f=s.f||[];
+  for(let i=0;i<r.length;i++){
+    const fl=f[i]||0; if(!fl||!inTime(s,i))continue;
+    const px=x2px(r[i]); if(px<PAD.l||px>W-PAD.r)continue;
+    if(fl&1) markFlag(px,PAD.t+6,'#00FF88');
+    if(fl&2) markFlag(px,PAD.t+ph-10,'#FF3366');
+    if(fl&4) markFlag(px,PAD.t+ph-19,'#FFCC00');
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -465,7 +541,8 @@ function updateTopBadges(){
   const shown=cl.reduce((a,c)=>a+c.n,0);
   document.getElementById('connBadge').textContent=`${shown}/${s.n} conn`;
   document.getElementById('segmBadge').textContent=`${cl.length} segmento${cl.length!==1?'i':''}`;
-  document.getElementById('flagBadge').textContent=`\uD83D\uDEA9 IN ${s.fin||0}\u2009/\u2009OUT ${s.fout||0}`;
+  document.getElementById('flagBadge').textContent=
+    `\uD83D\uDEA9 IN ${s.fin||0}\u2009/\u2009OUT ${s.fout||0}`+(s.foutb?`\u2009/\u2009BLOCCATI ${s.foutb}`:'');
 }
 
 function renderTables(){
@@ -473,7 +550,7 @@ function renderTables(){
   const s=curSvc(); if(!s){infoEl.textContent='—';div.innerHTML='';return;}
   const cl=computeClusters(), K=cl.length;
   const shown=cl.reduce((a,c)=>a+c.n,0);
-  const fin=s.fin||0, fout=s.fout||0;
+  const fin=s.fin||0, fout=s.fout||0, foutb=s.foutb||0;
   let fi=0, fo=0, fo_b=0, nOut=0; const f=s.f||[];
   for(let i=0;i<s.r.length;i++){
     const fl=f[i]||0;
@@ -484,7 +561,8 @@ function renderTables(){
   const win=TMAX===Infinity?`tutto (${fmtElapsed(SPAN)})`:`fino a ${fmtElapsed(TMAX)}`;
   infoEl.textContent=
     `${shown}/${s.n} conn \u00b7 ${K} segm \u00b7 scala ${scale==='log'?'log':'lin'} \u00b7 `+
-    `\u23f1 ${win} \u00b7 \uD83D\uDEA9 IN ${fin}/${fout} (con RTT: ${fi}/${fo}, bloccati: ${fo_b})`+
+    `\u23f1 ${win} \u00b7 \uD83D\uDEA9 IN ${fin}/${fout} (con RTT: ${fi}/${fo}) \u00b7 `+
+    `\u26d4 bloccati ${foutb} (nel grafico: ${fo_b})`+
     (nOut?` \u00b7 \u26a0 ${nOut} outlier`:'');
   updateTopBadges();
 
@@ -521,8 +599,9 @@ let editPort=null, lastPortKey='';
 
 function metaHtml(s){
   let h=`<span style="color:var(--primary)">:${s.port}</span> &middot; n=${s.n}`;
-  if(s.fin||s.fout)
-    h+=` &middot; <span class="fin">\u25b2${s.fin||0}</span><span class="fout"> \u25bc${s.fout||0}</span>`;
+  if(s.fin||s.fout||s.foutb)
+    h+=` &middot; <span class="fin">\u25b2${s.fin||0}</span><span class="fout"> \u25bc${s.fout||0}</span>`+
+       (s.foutb?` <span style="color:var(--warning)">\u26d4${s.foutb}</span>`:'');
   return h;
 }
 
@@ -535,17 +614,19 @@ function makeSvcItem(s){
     `<div class="sinr">`+
       `<span class="sdot" style="background:${col};color:${col}"></span>`+
       `<span class="snm" title="doppio-click per rinominare">${getName(s.port)}</span>`+
+      `<button class="si-x" title="Rimuovi servizio (smetti di monitorare la porta)"><i class="fa-solid fa-xmark"></i></button>`+
     `</div>`+
     `<div class="smeta">${metaHtml(s)}</div>`;
-  el.addEventListener('click',e=>{ if(e.target.tagName==='INPUT')return; selectPort(s.port); });
+  el.addEventListener('click',e=>{ if(e.target.tagName==='INPUT'||e.target.closest('.si-x'))return; selectPort(s.port); });
   el.querySelector('.snm').addEventListener('dblclick',e=>{ e.stopPropagation(); startRename(el,s.port); });
+  el.querySelector('.si-x').addEventListener('click',e=>{ e.stopPropagation(); removeService(s.port); });
   return el;
 }
 
 function syncSidebar(){
   const list=document.getElementById('sbl');
   if(!haveData()){
-    list.innerHTML='<div id="sbempty">In attesa<br>di dati\u2026</div>';
+    list.innerHTML='<div id="sbempty">Nessun servizio.<br>Aggiungi una porta \u2191</div>';
     lastPortKey=''; return;
   }
   DATA.services.forEach(s=>getColorIdx(s.port));
@@ -570,7 +651,7 @@ function syncSidebar(){
 }
 
 function selectPort(p){
-  selPort=p; sep=null;
+  selPort=p; sep=svcTh(p); view=null;
   document.querySelectorAll('.si').forEach(el=>el.classList.toggle('act',+el.dataset.port===p));
   computeFences(); recomputeBins(); refresh(false);
 }
@@ -610,8 +691,8 @@ async function poll(){
     const res=await fetch('/data',{cache:'no-store'});
     const nd=await res.json();
     DATA=nd; SPAN=nd.span||0;
-    if(selPort===null&&DATA.services.length) selPort=DATA.services[0].port;
-    if(DATA.services.length&&!DATA.services.find(s=>s.port===selPort)) selPort=DATA.services[0].port;
+    if(selPort===null&&DATA.services.length){ selPort=DATA.services[0].port; sep=svcTh(selPort); }
+    if(DATA.services.length&&!DATA.services.find(s=>s.port===selPort)){ selPort=DATA.services[0].port; sep=svcTh(selPort); }
     const tEl=document.getElementById('timeslider');
     tEl.max=SPAN>0?SPAN:100;
     if(TMAX===Infinity) tEl.value=tEl.max;
@@ -622,13 +703,34 @@ async function poll(){
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+//  AGGIUNGI / RIMUOVI SERVIZIO  (installa/rimuove la regola nft lato server)
+// ═══════════════════════════════════════════════════════════════════════════════
+async function addService(port){
+  try{
+    const res=await fetch(`/service?port=${port}`,{method:'POST'});
+    if(!res.ok){ alert('Impossibile aggiungere il servizio: '+await res.text()); return; }
+    selPort=port; sep=null;   // seleziona subito il nuovo servizio
+    await poll();             // rinfresca la lista senza aspettare il tick
+  }catch(e){ alert('Errore di rete aggiungendo il servizio'); }
+}
+async function removeService(port){
+  if(!confirm(`Smettere di monitorare la porta ${port}?`)) return;
+  try{
+    const res=await fetch(`/service?port=${port}`,{method:'DELETE'});
+    if(!res.ok){ alert('Impossibile rimuovere il servizio: '+await res.text()); return; }
+    if(selPort===port){ selPort=null; sep=null; }
+    await poll();
+  }catch(e){ alert('Errore di rete rimuovendo il servizio'); }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 //  POST /threshold  (ogni secondo, solo se un separatore è piazzato)
 // ═══════════════════════════════════════════════════════════════════════════════
 async function postThreshold(){
-  if(sep===null) return; // nessun separatore piazzato: niente da trasmettere
+  if(sep===null||selPort===null) return; // nessun separatore piazzato: niente da trasmettere
   const us=Math.round(sep*1000); // ms (delta vs mediana) -> microsecondi
   try{
-    await fetch('/threshold',{
+    await fetch(`/threshold?port=${selPort}`,{
       method:'POST',
       headers:{'Content-Type':'text/plain'},
       body:String(us)
@@ -640,46 +742,101 @@ async function postThreshold(){
 //  CANVAS EVENTS – SEPARATORI
 // ═══════════════════════════════════════════════════════════════════════════════
 cv.addEventListener('mousedown',e=>{
-  if(sep===null){ drag=false; return; }
+  if(!haveData()){ drag=false; pan=false; return; }
   const px=cssX(e);
-  drag = Math.abs(x2px(sep)-px)<8;
+  // se sono vicino al separatore, lo trascino (priorita' sul pan)
+  if(sep!==null && Math.abs(x2px(sep)-px)<8){ drag=true; pan=false; return; }
+  drag=false;
+  // altrimenti, se sono zoomato, il drag fa pan orizzontale della finestra
+  if(view){ pan=true; panX=px; panLo=D.lo; panHi=D.hi; cv.style.cursor='grabbing'; }
 });
+
 window.addEventListener('mousemove',e=>{
+  if(pan&&view){
+    const px=cssX(e), span=panHi-panLo;
+    const dAxis=-(px-panX)/(W-PAD.l-PAD.r)*span;   // pan solo orizzontale
+    let lo=panLo+dAxis, hi=panHi+dAxis;
+    const full=dom();
+    if(lo<full.lo){ lo=full.lo; hi=lo+span; }
+    if(hi>full.hi){ hi=full.hi; lo=hi-span; }
+    view={lo,hi}; recomputeBins(); schedule();
+    return;
+  }
   if(!drag||!haveData())return;
   sep=px2ms(Math.max(PAD.l,Math.min(W-PAD.r,cssX(e)))); schedule();
 });
-window.addEventListener('mouseup',()=>{ if(drag){drag=false;refresh(false);} });
-cv.addEventListener('dblclick',e=>{
-  if(!haveData())return;
-  const px=cssX(e);
-  if(sep!==null&&Math.abs(x2px(sep)-px)<8){
-    sep=null; // dbl-click sul separatore esistente -> rimuovilo
+
+window.addEventListener('mouseup', () => {
+  if(pan){ pan=false; cv.style.cursor='crosshair'; }
+  if(drag) {
+    drag = false;
+    setThreshold(sep); // Salva e invia il valore finale del drag
+    refresh(false);
+  }
+});
+
+// ── ZOOM ORIZZONTALE (rotellina, centrato sul cursore) ──
+cv.addEventListener('wheel',e=>{
+  if(!haveData()||!D) return;
+  e.preventDefault();
+  const full=dom(), fullSpan=full.hi-full.lo;
+  const cur=view?{lo:D.lo,hi:D.hi}:{lo:full.lo,hi:full.hi};
+  const frac=Math.max(0,Math.min(1,(cssX(e)-PAD.l)/(W-PAD.l-PAD.r)));
+  const axAt=cur.lo+frac*(cur.hi-cur.lo);          // valore d'asse sotto il cursore
+  const factor=e.deltaY<0?0.8:1.25;                // su=zoom in, giu'=zoom out
+  let nw=(cur.hi-cur.lo)*factor;
+  nw=Math.max(fullSpan/500,Math.min(nw,fullSpan)); // limiti di zoom
+  let lo=axAt-frac*nw, hi=lo+nw;
+  if(lo<full.lo){ lo=full.lo; hi=lo+nw; }
+  if(hi>full.hi){ hi=full.hi; lo=hi-nw; }
+  view = (hi-lo>=fullSpan-1e-9) ? null : {lo,hi};
+  recomputeBins(); refresh(false);
+},{passive:false});
+
+// tasto destro → reset dello zoom (torna al dominio pieno)
+cv.addEventListener('contextmenu',e=>{
+  if(view){ e.preventDefault(); view=null; recomputeBins(); refresh(false); }
+});
+
+cv.addEventListener('dblclick', e => {
+  if(!haveData()) return;
+  const px = cssX(e);
+  if (sep !== null && Math.abs(x2px(sep) - px) < 8) {
+    setThreshold(null); // Rimuove
   } else {
-    sep=px2ms(Math.max(PAD.l,Math.min(W-PAD.r,px))); // altrimenti piazza/sposta l'unico separatore
+    setThreshold(px2ms(Math.max(PAD.l, Math.min(W - PAD.r, px)))); // Piazza nuovo
   }
   refresh(false);
 });
+
+function setThreshold(val) {
+  sep = val;
+  const s = curSvc();
+  if (s) s.th = val; // Protegge il valore localmente prima del prossimo poll()
+  postThreshold();   // Invia istantaneamente senza aspettare timer
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  BUTTONS
 // ═══════════════════════════════════════════════════════════════════════════════
 document.getElementById('scalebtn').onclick=()=>{
   scale=scale==='log'?'lin':'log';
+  view=null;  // le unita' d'asse cambiano significato: azzera lo zoom
   const lbl=scale==='log'?'logaritmica':'lineare';
   document.getElementById('scalebtn').innerHTML=
     `<i class="fa-solid fa-chart-bar"></i> Scala: ${lbl}`;
-  document.getElementById('scalelbl').textContent=scale.toUpperCase();
   recomputeBins(); refresh(false);
 };
-document.getElementById('addbtn').onclick=()=>{
-  if(haveData()&&D){sep=px2ms((PAD.l+W-PAD.r)/2);refresh(false);}
+document.getElementById('addbtn').onclick = () => {
+  if(haveData() && D) {
+    setThreshold(px2ms((PAD.l + W - PAD.r) / 2));
+    refresh(false);
+  }
 };
-document.getElementById('resetbtn').onclick=()=>{ sep=null;refresh(false); };
-const tEl=document.getElementById('timeslider');
-tEl.addEventListener('input',()=>{
-  TMAX=(+tEl.value>=+tEl.max-0.5)?Infinity:+tEl.value;
-  updateTimeLbl(); recomputeBins(); refresh(false);
-});
+document.getElementById('resetbtn').onclick = () => { 
+  setThreshold(null);
+  refresh(false); 
+};
 document.getElementById('livebtn').onclick=()=>{
   TMAX=Infinity; tEl.value=tEl.max; updateTimeLbl(); recomputeBins(); refresh(false);
 };
@@ -704,12 +861,24 @@ document.getElementById('livebtn').onclick=()=>{
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+//  ADD-SERVICE FORM
+// ═══════════════════════════════════════════════════════════════════════════════
+document.getElementById('addsvc').addEventListener('submit',e=>{
+  e.preventDefault();
+  const inp=document.getElementById('addport');
+  const port=parseInt(inp.value,10);
+  if(!Number.isInteger(port)||port<1||port>65535){ inp.focus(); return; }
+  if(DATA.services.find(s=>s.port===port)){ inp.value=''; selectPort(port); return; }
+  addService(port);
+  inp.value='';
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════════════════════════════════
 updateTimeLbl();
 drawCanvas();
 poll(); setInterval(poll,1000);
-setInterval(postThreshold,1000);
 </script>
 </body>
 </html>
