@@ -724,17 +724,23 @@ async function removeService(port){
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  POST /threshold  (ogni secondo, solo se un separatore è piazzato)
+//  /threshold  — POST per impostare/aggiornare, DELETE per rimuovere il separatore
 // ═══════════════════════════════════════════════════════════════════════════════
 async function postThreshold(){
-  if(sep===null||selPort===null) return; // nessun separatore piazzato: niente da trasmettere
-  const us=Math.round(sep*1000); // ms (delta vs mediana) -> microsecondi
+  if(selPort===null) return; // nessun servizio selezionato: niente da trasmettere
   try{
-    await fetch(`/threshold?port=${selPort}`,{
-      method:'POST',
-      headers:{'Content-Type':'text/plain'},
-      body:String(us)
-    });
+    if(sep===null){
+      // separatore rimosso: cancella la soglia anche nel backend (torna a "mai bloccare"),
+      // altrimenti il vulnbox continuerebbe a bloccare col vecchio valore.
+      await fetch(`/threshold?port=${selPort}`,{method:'DELETE'});
+    }else{
+      const us=Math.round(sep*1000); // ms (delta vs mediana) -> microsecondi
+      await fetch(`/threshold?port=${selPort}`,{
+        method:'POST',
+        headers:{'Content-Type':'text/plain'},
+        body:String(us)
+      });
+    }
   }catch(e){}
 }
 

@@ -5,7 +5,8 @@
 //!                       I servizi elencati sono quelli MONITORATI (con regola nft attiva).
 //!   POST   /threshold?port=N -> body = intero (microsecondi) con la posizione del separatore
 //!                       per il servizio sulla porta N; aggiorna shared.threshold[N].
-//!                       Il client lo invia una volta al secondo per il servizio selezionato.
+//!   DELETE /threshold?port=N -> rimuove la soglia della porta N (torna a "mai bloccare"):
+//!                       inviato dal client quando il separatore viene tolto dalla webview.
 //!   POST   /service?port=N   -> inizia a monitorare la porta N: installa la regola nft
 //!                       (crate::add_service_nft) e la aggiunge a shared.monitored.
 //!   DELETE /service?port=N   -> smette di monitorare la porta N (rimuove regola nft + set).
@@ -134,19 +135,27 @@ fn handle(shared: &Mutex<Shared>, mut request: tiny_http::Request) {
         let body = snapshot_json(shared);
         let resp = Response::from_string(body).with_header(header("Content-Type", "application/json"));
         let _ = request.respond(resp);
-    } else if method == Method::Post && path == "/threshold" {
+    } else if path == "/threshold" && (method == Method::Post || method == Method::Delete) {
         // porta del servizio: passata come query string, es. "/threshold?port=1234"
-        let port = port_param(request.url());
+        // POST   body=microsecondi -> imposta/aggiorna la soglia del separatore
+        // DELETE                    -> rimuove la soglia (il servizio torna a "mai bloccare")
+        let Some(port) = port_param(request.url()) else {
+            return text(request, 400, "serve ?port=N");
+        };
+
+        if method == Method::Delete {
+            shared.lock().unwrap().threshold.remove(&port);
+            return text(request, 200, "ok (soglia rimossa)");
+        }
 
         let mut body = String::new();
         let _ = request.as_reader().read_to_string(&mut body);
-
-        match (port, body.trim().parse::<i64>()) {
-            (Some(port), Ok(us)) => {
+        match body.trim().parse::<i64>() {
+            Ok(us) => {
                 shared.lock().unwrap().threshold.insert(port, us);
                 text(request, 200, "ok");
             }
-            _ => text(request, 400, "bad threshold (serve ?port=N e body=microsecondi)"),
+            Err(_) => text(request, 400, "bad threshold (serve ?port=N e body=microsecondi)"),
         }
     } else if path == "/service" && (method == Method::Post || method == Method::Delete) {
         // POST /service?port=N   -> installa la regola nft e inizia a monitorare la porta N
